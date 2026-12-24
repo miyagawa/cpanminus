@@ -1,6 +1,8 @@
 Revision history for Menlo-Legacy
 
 {{$NEXT}}
+        - cpanfile url => 'file:path' (no //) resolves against the cpanfile's
+          directory, and file:/abs becomes file:///abs; other urls are unchanged
 
 1.9022  2018-06-28 09:36:00 PDT
         - Add version.pm for explicit fatpacking for Carton

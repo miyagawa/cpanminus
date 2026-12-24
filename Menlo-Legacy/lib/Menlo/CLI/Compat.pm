@@ -2153,6 +2153,8 @@ sub configure_this {
         $self->diag_fail($@, 1) if $@;
 
         $self->{cpanfile_global} ||= $dist->{cpanfile};
+        # relative url paths in the cpanfile are relative to its directory
+        $self->{cpanfile_dir} ||= File::Basename::dirname(Cwd::abs_path($self->{cpanfile_path}));
 
         return {
             configured       => 1,
@@ -2439,9 +2441,25 @@ sub merge_with_cpanfile {
 
             $dep->dist($opts->{dist})     if $opts->{dist};
             $dep->mirror($opts->{mirror}) if $opts->{mirror};
-            $dep->url($opts->{url})       if $opts->{url};
+            $dep->url($self->cpanfile_url($opts->{url})) if $opts->{url};
         }
     }
+}
+
+# A cpanfile url can be a file: URI with a path relative to the cpanfile, such as
+# file:patches/Foo-1.0.tar.gz (a path-rootless in RFC 3986, as URI::file reads it).
+# file:/abs/path is absolute. Any other url, including file:///abs/path, stays as it is.
+sub cpanfile_url {
+    my($self, $url) = @_;
+
+    my($path) = $url =~ m{^file:(?!//)(.+)$}
+      or return $url;
+
+    return "file://$path" if $path =~ m!^[a-zA-Z]:!; # file:C:/path
+    $path = File::Spec->rel2abs($path, $self->{cpanfile_dir})
+      unless File::Spec->file_name_is_absolute($path);
+
+    return "file://$path";
 }
 
 sub extract_meta_prereqs {
