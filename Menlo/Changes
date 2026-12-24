@@ -1,6 +1,9 @@
 See http://github.com/miyagawa/cpanminus/ for the latest development.
 
 {{$NEXT}}
+   [Bug Fixes]
+      - Menlo::Index::Mirror: croak with the HTTP status when fetching the index fails,
+        instead of treating the always-true response hash as success
 
 1.9019  2018-04-25 02:17:27 PDT
    [Releng]
