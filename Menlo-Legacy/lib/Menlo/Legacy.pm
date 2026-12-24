@@ -1,7 +1,7 @@
 package Menlo::Legacy;
 
 use strict;
-our $VERSION = '1.9022';
+our $VERSION = '1.9023';
 
 1;
 __END__

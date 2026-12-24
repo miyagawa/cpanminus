@@ -1,8 +1,18 @@
 Revision history for Menlo-Legacy
 
 {{$NEXT}}
+
+1.9023  2026-12-24 15:33:43 PST
+        - mirror() returns true/false instead of an always-true response hash, so
+          index fetch failures are reported (file: mirrors also fail on missing files)
         - cpanfile url => 'file:path' (no //) resolves against the cpanfile's
           directory, and file:/abs becomes file:///abs; other urls are unchanged
+        - mirror() failure messages mask the password in the URL
+        - --verify no longer checks the signature of the CHECKSUMS file, and checks
+          the cpan_path in CHECKSUMS as well as the SHA256 (chat says SHA256, not SHA1)
+        - Fix uninstalling on a perl built without man pages (empty installman*dir)
+        - Quote the install_base path in the self-upgrade check #477
+        - Remove a useless /d modifier in trim() #592
 
 1.9022  2018-06-28 09:36:00 PDT
         - Add version.pm for explicit fatpacking for Carton
