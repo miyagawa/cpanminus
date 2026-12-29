@@ -565,9 +565,9 @@ give an C<https://> URL, cpanm still verifies its certificate.
 
 Uses L<LWP> module to download stuff over HTTP. Defaults to true, and
 you can say C<--no-lwp> to disable using LWP, when you want to upgrade
-LWP from CPAN on some broken perl systems. Unless you give
-C<--insecure>, cpanm uses LWP only when LWP 6.02 or later and
-L<LWP::Protocol::https> are installed.
+LWP from CPAN on some broken perl systems. cpanm uses LWP only when
+LWP 6.06 or later and L<LWP::Protocol::https> 6.06 or later are
+installed.
 
 =item --wget
 

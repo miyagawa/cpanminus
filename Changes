@@ -3,9 +3,11 @@ See https://github.com/miyagawa/cpanminus/ for the latest development.
 {{$NEXT}}
    [Security]
       - [CVE-2024-45321] Use HTTPS by default for the CPAN Meta DB, MetaCPAN,
-        BackPAN and the default CPAN mirror (atoomic) #678
-      - HTTP::Tiny now verifies TLS certificates, and LWP is used for HTTPS
-        only when LWP 6.02 and LWP::Protocol::https are installed
+        BackPAN and the default CPAN mirror (atoomic) #678 #706
+      - HTTP::Tiny now verifies TLS certificates, and LWP is used only
+        when LWP 6.06 and LWP::Protocol::https 6.06 are installed
+      - LWP keeps verifying hostnames when HTTPS_CA_FILE or HTTPS_CA_DIR is
+        set, unless PERL_LWP_SSL_VERIFY_HOSTNAME says otherwise
       - Add --insecure to use plain HTTP for those built-in URLs, for systems
         that can't make HTTPS connections. Mirrors and URLs given on the command
         line are used as they are

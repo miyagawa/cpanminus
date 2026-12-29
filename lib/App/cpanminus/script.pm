@@ -790,7 +790,7 @@ Examples:
   cpanm --installdeps .                                     # install all the deps for the current directory
   cpanm -L extlib Plack                                     # install Plack and all non-core deps into extlib
   cpanm --mirror https://cpan.cpantesters.org/ DBI           # use the fast-syncing mirror
-  cpanm -M https://cpan.metacpan.org App::perlbrew          # use only this secure mirror and its index
+  cpanm -M https://cpan.metacpan.org App::perlbrew          # use only this mirror and its index
 
 You can also specify the default options in PERL_CPANM_OPT environment variable in the shell rc:
 
@@ -2795,14 +2795,16 @@ sub file_mirror {
 }
 
 sub has_working_lwp {
-    my($self, $mirrors) = @_;
+    my $self = shift;
 
-    # The built-in URLs use HTTPS unless --insecure is given
-    my $https = !$self->{insecure} || grep /^https:/, @$mirrors;
+    # 6.06 verifies hostnames and handles https_proxy correctly. Check the
+    # version of LWP::Protocol::https too: an old copy bundled with
+    # libwww-perl 5.x doesn't verify certificates.
     eval {
         require LWP::UserAgent; # no fatpack
-        LWP::UserAgent->VERSION($https ? 6.02 : 5.802); # LWP 6 verifies hostnames
-        require LWP::Protocol::https if $https; # no fatpack
+        LWP::UserAgent->VERSION(6.06);
+        require LWP::Protocol::https; # no fatpack
+        LWP::Protocol::https->VERSION(6.06);
         1;
     };
 }
@@ -2811,7 +2813,8 @@ sub tls_failed {
     my($self, $uri, $why) = @_;
 
     $why =~ s/\s+$//;
-    $self->diag_fail("TLS error fetching $uri: $why", 1);
+    my($msg) = $self->mask_uri_passwords("TLS error fetching $uri: $why");
+    $self->diag_fail($msg, 1);
 
     return if $self->{_tls_advice_shown}++;
     my $advice = <<ADVICE;
@@ -2828,7 +2831,7 @@ ADVICE
 sub check_exec_tls {
     my($self, $uri, $tool, @codes) = @_;
     my $exit = $? >> 8;
-    if ($uri =~ /^https:/ && grep $_ == $exit, @codes) {
+    if ($uri =~ /^https:/i && grep $_ == $exit, @codes) {
         $self->tls_failed($uri, "$tool exited with $exit");
     }
 }
@@ -2845,22 +2848,30 @@ sub init_tools {
     # use --no-lwp if they have a broken LWP, to upgrade LWP
     if ($self->{try_lwp} && $self->has_working_lwp($self->{mirrors})) {
         $self->chat("You have LWP $LWP::VERSION\n");
+        # LWP turns off hostname verification when HTTPS_CA_FILE or
+        # HTTPS_CA_DIR is set, for compatibility with Crypt::SSLeay. Keep it
+        # on unless PERL_LWP_SSL_VERIFY_HOSTNAME says otherwise.
+        my @ssl_opts = exists $ENV{PERL_LWP_SSL_VERIFY_HOSTNAME}
+          ? () : (ssl_opts => { verify_hostname => 1 });
         my $ua = sub {
             LWP::UserAgent->new(
                 parse_head => 0,
                 env_proxy => 1,
                 agent => $self->agent,
                 timeout => 30,
+                @ssl_opts,
                 @_,
             );
         };
         my $check_tls = sub {
             my($self, $uri, $res) = @_;
-            return unless $uri =~ /^https:/;
+            return unless $uri =~ /^https:/i;
 
-            # "Can't connect to host:443 (certificate verify failed)"
+            # "Can't connect to host:443 (certificate verify failed)", or
+            # "Can't verify SSL peers without knowing which Certificate Authorities to trust"
             if ($res->code == 500 && $res->header('Client-Warning')
-                && $res->message =~ /:\d+ \((.*(?:SSL|certificate|verif).*)\)$/i) {
+                && ($res->message =~ /:\d+ \((.*(?:SSL|TLS|certificate|verif|handshake).*)\)$/i
+                    || $res->message =~ /Certificate Authorities/)) {
                 $self->tls_failed($uri, $res->message);
             }
         };
@@ -2909,10 +2920,11 @@ sub init_tools {
         my @common = (
             '--location',
             '--user-agent', $self->agent,
-            ($self->{verbose} ? () : ('-s', '-S')),
+            # -S shows curl's error message, except under --quiet
+            ($self->{verbose} ? () : ('-s', ($self->{quiet} ? () : '-S'))),
         );
         # curl's exit codes for TLS handshake and certificate errors
-        my @tls_codes = (35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91);
+        my @tls_codes = (35, 51, 53, 54, 58, 59, 60, 66, 77, 80, 82, 83, 90, 91, 98);
         $self->{_backends}{get} = sub {
             my($self, $uri) = @_;
             $self->safeexec( my $fh, $curl, @common, $uri ) or die "curl $uri: $!";
@@ -2941,10 +2953,12 @@ sub init_tools {
 
         my $check_ssl = sub {
             my($self, $uri) = @_;
-            return unless $uri =~ /^https:/;
+            return unless $uri =~ /^https:/i;
 
+            # can_ssl looks for a CA bundle only when it's called on an object
+            # with verify_SSL
             my($ok, $why) = HTTP::Tiny->can('can_ssl')
-              ? HTTP::Tiny->can_ssl
+              ? HTTP::Tiny->new(%common)->can_ssl
               : (0, "HTTP::Tiny $HTTP::Tiny::VERSION can't verify TLS certificates");
             if ($ok) {
                 return;
@@ -2955,7 +2969,7 @@ sub init_tools {
         };
         my $check_tls = sub {
             my($self, $uri, $res) = @_;
-            if ($uri =~ /^https:/ && $res->{status} == 599
+            if ($uri =~ /^https:/i && $res->{status} == 599
                 && $res->{content} =~ /^SSL connection failed|certificate|hostname verification|must be installed for https support/) {
                 $self->tls_failed($uri, $res->{content});
             }
