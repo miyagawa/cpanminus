@@ -2938,8 +2938,10 @@ sub init_tools {
         );
         my $check_ssl = sub {
             my($self, $uri) = @_;
-            return unless $uri =~ /^https:/ && HTTP::Tiny->can('can_ssl');
-            my($ok, $why) = HTTP::Tiny->can_ssl;
+            return unless $uri =~ /^https:/;
+            my($ok, $why) = HTTP::Tiny->can('can_ssl')
+              ? HTTP::Tiny->can_ssl
+              : (0, "HTTP::Tiny $HTTP::Tiny::VERSION can't verify TLS certificates");
             return if $ok;
             $self->tls_failed($uri, $why);
             die "! HTTP::Tiny can't verify HTTPS connections. Install IO::Socket::SSL, Net::SSLeay and Mozilla::CA, or curl or wget.\n";
@@ -2947,7 +2949,7 @@ sub init_tools {
         my $check_tls = sub {
             my($self, $uri, $res) = @_;
             if ($uri =~ /^https:/ && $res->{status} == 599
-                && $res->{content} =~ /^SSL connection failed|certificate|hostname verification/) {
+                && $res->{content} =~ /^SSL connection failed|certificate|hostname verification|must be installed for https support/) {
                 $self->tls_failed($uri, $res->{content});
             }
         };
