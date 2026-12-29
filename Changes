@@ -1,6 +1,9 @@
 See http://github.com/miyagawa/cpanminus/ for the latest development.
 
 {{$NEXT}}
+   [Bug Fix]
+      - Fix --uninstall of a dual-life module on perl built with man pages
+        disabled, where it removed only the .packlist (skaji)
 
 1.7049  2026-03-16 17:36:56 PDT
    [Improvements]
