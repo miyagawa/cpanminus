@@ -2856,8 +2856,10 @@ sub init_tools {
         };
         my $check_tls = sub {
             my($self, $uri, $res) = @_;
+            return unless $uri =~ /^https:/;
+
             # "Can't connect to host:443 (certificate verify failed)"
-            if ($uri =~ /^https:/ && $res->code == 500 && $res->header('Client-Warning')
+            if ($res->code == 500 && $res->header('Client-Warning')
                 && $res->message =~ /:\d+ \((.*(?:SSL|certificate|verif).*)\)$/i) {
                 $self->tls_failed($uri, $res->message);
             }
@@ -2936,15 +2938,20 @@ sub init_tools {
             agent => $self->agent,
             verify_SSL => 1,
         );
+
         my $check_ssl = sub {
             my($self, $uri) = @_;
             return unless $uri =~ /^https:/;
+
             my($ok, $why) = HTTP::Tiny->can('can_ssl')
               ? HTTP::Tiny->can_ssl
               : (0, "HTTP::Tiny $HTTP::Tiny::VERSION can't verify TLS certificates");
-            return if $ok;
-            $self->tls_failed($uri, $why);
-            die "! HTTP::Tiny can't verify HTTPS connections. Install IO::Socket::SSL, Net::SSLeay and Mozilla::CA, or curl or wget.\n";
+            if ($ok) {
+                return;
+            } else {
+                $self->tls_failed($uri, $why);
+                die "! HTTP::Tiny can't verify HTTPS connections. Install IO::Socket::SSL, Net::SSLeay and Mozilla::CA, or curl or wget.\n";
+            }
         };
         my $check_tls = sub {
             my($self, $uri, $res) = @_;
