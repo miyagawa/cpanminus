@@ -21,7 +21,7 @@ sub run {
     # use metacpan's mirror in the tests
     my @mirrors;
     unless (grep /--mirror($|=)/, @args) {
-        @mirrors = ('--mirror', 'http://cpan.metacpan.org/');
+        @mirrors = ('--mirror', 'https://cpan.metacpan.org/');
     }
 
     my @notest = $ENV{TEST} ? ("--no-notest") : ("--notest");
