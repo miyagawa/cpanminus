@@ -548,16 +548,26 @@ it with C<--no-man-pages>.
 
 =item --insecure
 
-By default, cpanm only uses HTTPS. If your environment lacks TLS
-support, you can consider at your own risk to use HTTP instead by
-using the C<--insecure> flag.
-Be aware that when using that argument all requests will use HTTP.
+By default, cpanm uses HTTPS to talk to the CPAN Meta DB, MetaCPAN,
+BackPAN and the default CPAN mirror, and verifies their TLS
+certificates. If your system can't make HTTPS connections, for
+example when it has no TLS library or its CA certificates are out of
+date, C<--insecure> makes cpanm use plain HTTP for these built-in
+URLs instead. Anyone on the network path can then change the code
+that cpanm downloads and runs, so use it at your own risk.
+
+C<--insecure> doesn't change the URLs you give cpanm, such as with
+C<--mirror>, C<--from> or C<--cpanmetadb>, or a distribution URL:
+if you give an C<http://> URL, cpanm uses it as it is, and if you
+give an C<https://> URL, cpanm still verifies its certificate.
 
 =item --lwp
 
-Uses L<LWP> module to download stuff over HTTPS. Defaults to true, and
+Uses L<LWP> module to download stuff over HTTP. Defaults to true, and
 you can say C<--no-lwp> to disable using LWP, when you want to upgrade
-LWP from CPAN on some broken perl systems.
+LWP from CPAN on some broken perl systems. Unless you give
+C<--insecure>, cpanm uses LWP only when LWP 6.02 or later and
+L<LWP::Protocol::https> are installed.
 
 =item --wget
 

@@ -69,7 +69,7 @@ sub new {
         mirrors => [],
         mirror_only => undef,
         mirror_index => undef,
-        cpanmetadb => "https://cpanmetadb.plackperl.org/v1.0/",
+        cpanmetadb => undef,
         perl => $^X,
         argv => [],
         local_lib => undef,
@@ -83,7 +83,7 @@ sub new {
         try_lwp => 1,
         try_wget => 1,
         try_curl => 1,
-        use_http => 0,
+        insecure => undef,
         uninstall_shadows => ($] < 5.012),
         skip_installed => 1,
         skip_satisfied => 0,
@@ -201,7 +201,7 @@ sub parse_options {
         'lwp!'    => \$self->{try_lwp},
         'wget!'   => \$self->{try_wget},
         'curl!'   => \$self->{try_curl},
-        'insecure!' => \$self->{use_http},
+        'insecure!' => \$self->{insecure},
         'auto-cleanup=s' => \$self->{auto_cleanup},
         'man-pages!' => \$self->{pod2man},
         'scandeps'   => \$self->{scandeps},
@@ -528,7 +528,7 @@ sub numify_ver {
 sub search_metacpan {
     my($self, $module, $version, $dev_release) = @_;
 
-    my $metacpan_uri = 'https://fastapi.metacpan.org/v1/download_url/';
+    my $metacpan_uri = $self->builtin_url('https://fastapi.metacpan.org/v1/download_url/');
 
     my $url = $metacpan_uri . $module;
 
@@ -545,7 +545,7 @@ sub search_metacpan {
     if ($dist_meta && $dist_meta->{download_url}) {
         (my $distfile = $dist_meta->{download_url}) =~ s!.+/authors/id/!!;
         local $self->{mirrors} = $self->{mirrors};
-        $self->{mirrors} = [ 'https://cpan.metacpan.org' ];
+        $self->{mirrors} = [ $self->builtin_url('https://cpan.metacpan.org') ];
         return $self->cpan_module($module, $distfile, $dist_meta->{version});
     }
 
@@ -567,6 +567,20 @@ sub search_database {
     }
 }
 
+sub builtin_url {
+    my($self, $url) = @_;
+
+    # --insecure: the built-in CPAN Meta DB, MetaCPAN and CPAN mirror URLs use
+    # plain HTTP. URLs given by the user are used as they are.
+    $url =~ s/^https:/http:/ if $self->{insecure};
+    return $url;
+}
+
+sub cpanmetadb_url {
+    my $self = shift;
+    return $self->{cpanmetadb} || $self->builtin_url("https://cpanmetadb.plackperl.org/v1.0/");
+}
+
 sub search_cpanmetadb {
     my($self, $module, $version, $dev_release) = @_;
 
@@ -585,7 +599,7 @@ sub search_cpanmetadb_package {
 
     require CPAN::Meta::YAML;
 
-    (my $uri = $self->{cpanmetadb}) =~ s{/?$}{/package/$module};
+    (my $uri = $self->cpanmetadb_url) =~ s{/?$}{/package/$module};
     my $yaml = $self->get($uri);
     my $meta = eval { CPAN::Meta::YAML::Load($yaml) };
     if ($meta && $meta->{distfile}) {
@@ -599,7 +613,7 @@ sub search_cpanmetadb_package {
 sub search_cpanmetadb_history {
     my($self, $module, $version) = @_;
 
-    (my $uri = $self->{cpanmetadb}) =~ s{/?$}{/history/$module};
+    (my $uri = $self->cpanmetadb_url) =~ s{/?$}{/history/$module};
     my $content = $self->get($uri) or return;
 
     my @found;
@@ -621,7 +635,7 @@ sub search_cpanmetadb_history {
     for my $try (sort { $b->{version_obj} cmp $a->{version_obj} } @found) {
         if ($self->satisfy_version($module, $try->{version_obj}, $version)) {
             local $self->{mirrors} = $self->{mirrors};
-            unshift @{$self->{mirrors}}, 'https://backpan.perl.org'
+            unshift @{$self->{mirrors}}, $self->builtin_url('https://backpan.perl.org')
               unless $try->{latest};
             return $self->cpan_module($module, $try->{distfile}, $try->{version});
         }
@@ -1273,19 +1287,12 @@ sub chdir {
 sub configure_mirrors {
     my $self = shift;
     unless (@{$self->{mirrors}}) {
-        $self->{mirrors} = [ 'https://www.cpan.org' ];
+        $self->{mirrors} = [ $self->builtin_url('https://www.cpan.org') ];
     }
     for (@{$self->{mirrors}}) {
         s!^/!file:///!;
         s!/$!!;
     }
-
-    if ( grep { m/^http:/ } @{$self->{mirrors}} ) {
-         warn "WARNING: Detected a non TLS mirror, enforcing http requests.\n";
-         $self->{use_http} = 1;
-    }
-
-    return;
 }
 
 sub self_upgrade {
@@ -2749,7 +2756,6 @@ sub mirror {
     } else {
         $self->{_backends}{mirror}->(@_);
     }
-
 }
 
 sub untar    { $_[0]->{_backends}{untar}->(@_) };
@@ -2791,14 +2797,40 @@ sub file_mirror {
 sub has_working_lwp {
     my($self, $mirrors) = @_;
 
-    my $https = grep /^https:/, @$mirrors;
-    $https = 0 if $self->{use_http};
+    # The built-in URLs use HTTPS unless --insecure is given
+    my $https = !$self->{insecure} || grep /^https:/, @$mirrors;
     eval {
         require LWP::UserAgent; # no fatpack
-        LWP::UserAgent->VERSION(5.802);
+        LWP::UserAgent->VERSION($https ? 6.02 : 5.802); # LWP 6 verifies hostnames
         require LWP::Protocol::https if $https; # no fatpack
         1;
     };
+}
+
+sub tls_failed {
+    my($self, $uri, $why) = @_;
+
+    $why =~ s/\s+$//;
+    $self->diag_fail("TLS error fetching $uri: $why", 1);
+
+    return if $self->{_tls_advice_shown}++;
+    my $advice = <<ADVICE;
+! cpanm uses HTTPS to talk to the CPAN Meta DB, MetaCPAN and CPAN mirrors.
+! Check that your system's CA certificates are up to date, and that cpanm has
+! an HTTP client with HTTPS support: LWP::Protocol::https, curl, wget or
+! IO::Socket::SSL with HTTP::Tiny. If you can't fix that, the --insecure option
+! makes cpanm use plain HTTP for those URLs, at your own risk.
+ADVICE
+    $self->_diag($advice, 1, 1);
+    $self->log($advice);
+}
+
+sub check_exec_tls {
+    my($self, $uri, $tool, @codes) = @_;
+    my $exit = $? >> 8;
+    if ($uri =~ /^https:/ && grep $_ == $exit, @codes) {
+        $self->tls_failed($uri, "$tool exited with $exit");
+    }
 }
 
 sub init_tools {
@@ -2809,8 +2841,6 @@ sub init_tools {
     if ($self->{make} = $self->which($Config{make})) {
         $self->chat("You have make $self->{make}\n");
     }
-
-    my ( $http_get, $http_mirror );
 
     # use --no-lwp if they have a broken LWP, to upgrade LWP
     if ($self->{try_lwp} && $self->has_working_lwp($self->{mirrors})) {
@@ -2824,16 +2854,26 @@ sub init_tools {
                 @_,
             );
         };
-        $http_get = sub {
+        my $check_tls = sub {
+            my($self, $uri, $res) = @_;
+            # "Can't connect to host:443 (certificate verify failed)"
+            if ($uri =~ /^https:/ && $res->code == 500 && $res->header('Client-Warning')
+                && $res->message =~ /:\d+ \((.*(?:SSL|certificate|verif).*)\)$/i) {
+                $self->tls_failed($uri, $res->message);
+            }
+        };
+        $self->{_backends}{get} = sub {
             my $self = shift;
             my $res = $ua->()->request(HTTP::Request->new(GET => $_[0]));
+            $check_tls->($self, $_[0], $res);
             return unless $res->is_success;
             return $res->decoded_content;
         };
-        $http_mirror = sub {
+        $self->{_backends}{mirror} = sub {
             my $self = shift;
             my $res = $ua->()->mirror(@_);
             die $res->content if $res->code == 501;
+            $check_tls->($self, $_[0], $res);
             $res->code;
         };
     } elsif ($self->{try_wget} and my $wget = $self->which('wget')) {
@@ -2843,59 +2883,90 @@ sub init_tools {
             '--retry-connrefused',
             ($self->{verbose} ? () : ('-q')),
         );
-        $http_get = sub {
+        # wget exits with 5 when it can't verify the TLS certificate
+        $self->{_backends}{get} = sub {
             my($self, $uri) = @_;
             $self->safeexec( my $fh, $wget, $uri, @common, '-O', '-' ) or die "wget $uri: $!";
             local $/;
-            <$fh>;
+            my $content = <$fh>;
+            close $fh;
+            $self->check_exec_tls($uri, 'wget', 5);
+            $content;
         };
-        $http_mirror = sub {
+        $self->{_backends}{mirror} = sub {
             my($self, $uri, $path) = @_;
             $self->safeexec( my $fh, $wget, $uri, @common, '-O', $path ) or die "wget $uri: $!";
             local $/;
-            <$fh>;
+            my $content = <$fh>;
+            close $fh;
+            $self->check_exec_tls($uri, 'wget', 5);
+            $content;
         };
     } elsif ($self->{try_curl} and my $curl = $self->which('curl')) {
         $self->chat("You have $curl\n");
         my @common = (
             '--location',
             '--user-agent', $self->agent,
-            ($self->{verbose} ? () : '-s'),
+            ($self->{verbose} ? () : ('-s', '-S')),
         );
-        $http_get = sub {
+        # curl's exit codes for TLS handshake and certificate errors
+        my @tls_codes = (35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91);
+        $self->{_backends}{get} = sub {
             my($self, $uri) = @_;
             $self->safeexec( my $fh, $curl, @common, $uri ) or die "curl $uri: $!";
             local $/;
-            <$fh>;
+            my $content = <$fh>;
+            close $fh;
+            $self->check_exec_tls($uri, 'curl', @tls_codes);
+            $content;
         };
-        $http_mirror = sub {
+        $self->{_backends}{mirror} = sub {
             my($self, $uri, $path) = @_;
             $self->safeexec( my $fh, $curl, @common, $uri, '-#', '-o', $path ) or die "curl $uri: $!";
             local $/;
-            <$fh>;
+            my $content = <$fh>;
+            close $fh;
+            $self->check_exec_tls($uri, 'curl', @tls_codes);
+            $content;
         };
     } else {
         require HTTP::Tiny;
         $self->chat("Falling back to HTTP::Tiny $HTTP::Tiny::VERSION\n");
         my %common = (
             agent => $self->agent,
+            verify_SSL => 1,
         );
-        $http_get = sub {
+        my $check_ssl = sub {
+            my($self, $uri) = @_;
+            return unless $uri =~ /^https:/ && HTTP::Tiny->can('can_ssl');
+            my($ok, $why) = HTTP::Tiny->can_ssl;
+            return if $ok;
+            $self->tls_failed($uri, $why);
+            die "! HTTP::Tiny can't verify HTTPS connections. Install IO::Socket::SSL, Net::SSLeay and Mozilla::CA, or curl or wget.\n";
+        };
+        my $check_tls = sub {
+            my($self, $uri, $res) = @_;
+            if ($uri =~ /^https:/ && $res->{status} == 599
+                && $res->{content} =~ /^SSL connection failed|certificate|hostname verification/) {
+                $self->tls_failed($uri, $res->{content});
+            }
+        };
+        $self->{_backends}{get} = sub {
             my $self = shift;
+            $check_ssl->($self, $_[0]);
             my $res = HTTP::Tiny->new(%common)->get($_[0]);
+            $check_tls->($self, $_[0], $res);
             return unless $res->{success};
             return $res->{content};
         };
-        $http_mirror = sub {
+        $self->{_backends}{mirror} = sub {
             my $self = shift;
+            $check_ssl->($self, $_[0]);
             my $res = HTTP::Tiny->new(%common)->mirror(@_);
+            $check_tls->($self, $_[0], $res);
             return $res->{status};
         };
     }
-
-    # handle the insecure mode to honor and force http requests
-    $self->{_backends}{get}    = $self->wrap_http_request( $http_get );
-    $self->{_backends}{mirror} = $self->wrap_http_request( $http_mirror );
 
     my $tar = $self->which('tar');
     my $tar_ver;
@@ -3033,40 +3104,6 @@ sub init_tools {
             return -d $root ? $root : undef;
         };
     }
-}
-
-sub wrap_http_request {
-    my ( $self, $code ) = @_;
-
-    die unless ref $code eq 'CODE';
-
-    my $wrapper = sub {
-        my ( $self, $uri, @extra ) = @_;
-
-        # certificates check, let's switch to http on demand.
-        $uri =~ s/^https:/http:/ if $self->{use_http};
-
-        # call the get or mirror
-        my $reply = $code->( $self, $uri, @extra );
-
-        if ( ! $self->{use_http} && $uri =~ m{^https:} && !$self->{has_displayed_insecure_advice} ) {
-            if ( !defined $reply || $reply eq 500 || $reply =~ m{certificate}mi ) {
-
-die <<"DIE";
-Failed to fetch $uri: $reply\n
-
-This could be a TLS issue with the HTTP client used.
-Please verify your certificates or force an HTTP-only request/mirror
-using --insecure option at your own risk.
-DIE
-            $self->{has_displayed_insecure_advice} = 1;
-            }
-        }
-
-        return $reply;
-    };
-
-    return $wrapper;
 }
 
 sub safeexec {
